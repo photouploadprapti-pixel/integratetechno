@@ -50,20 +50,25 @@ export const ServicesSection = ({ content }: ServicesSectionProps) => {
   }, [isContactOpen])
 
   /**
-   * Opens the brochure Drive link after the visitor submits the contact form.
+   * Opens the brochure Drive link in the same click gesture as form submit.
    * Uses an anchor click so browsers do not treat it as a blocked popup.
    */
-  const handleContactSuccess = () => {
+  const handleBrochureOpen = () => {
     const url = (content.brochureUrl || defaultBrochureUrl).trim()
-    if (url) {
-      const link = document.createElement('a')
-      link.href = url
-      link.target = '_blank'
-      link.rel = 'noopener noreferrer'
-      document.body.appendChild(link)
-      link.click()
-      link.remove()
-    }
+    if (!url) return
+    const link = document.createElement('a')
+    link.href = url
+    link.target = '_blank'
+    link.rel = 'noopener noreferrer'
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+  }
+
+  /**
+   * Closes the brochure contact modal after the email API succeeds.
+   */
+  const handleContactSuccess = () => {
     setIsContactOpen(false)
   }
 
@@ -148,6 +153,7 @@ export const ServicesSection = ({ content }: ServicesSectionProps) => {
             <ContactForm
               contactEmail={content.contactEmail}
               submitLabel="Send & Download"
+              onBeforeSend={handleBrochureOpen}
               onSuccess={handleContactSuccess}
             />
           </div>

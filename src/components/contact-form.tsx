@@ -14,9 +14,14 @@ const initialValues: ContactFormValues = {
 }
 
 type ContactFormProps = {
-  /** Destination email for mailto submissions. */
+  /** Destination email shown for context (actual send uses server config). */
   contactEmail: string
-  /** Called after a successful submit (mailto opened). */
+  /**
+   * Called synchronously at submit start (same click gesture).
+   * Use for brochure / download openers that would otherwise be popup-blocked.
+   */
+  onBeforeSend?: (values: ContactFormValues) => void
+  /** Called after a successful server send. */
   onSuccess?: (values: ContactFormValues) => void
   /** Optional className for the outer form wrapper. */
   className?: string
@@ -26,58 +31,70 @@ type ContactFormProps = {
 
 /**
  * Shared Contact Us form (Name, Company Name, Email, Subject, Body).
- * @param contactEmail - Mailto destination
- * @param onSuccess - Optional callback after submit (invoked before mailto)
+ * Submits to `/api/contact` so email is delivered server-side (no mail app).
+ * @param contactEmail - Configured inbox (informational; server chooses recipient)
+ * @param onBeforeSend - Optional sync callback at submit start (user gesture)
+ * @param onSuccess - Optional callback after a successful send
  * @param className - Optional wrapper class
  * @param submitLabel - Idle submit button text
  */
 export const ContactForm = ({
   contactEmail,
+  onBeforeSend,
   onSuccess,
   className,
   submitLabel = 'Send',
 }: ContactFormProps) => {
   const [values, setValues] = useState<ContactFormValues>(initialValues)
   const [sent, setSent] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
+  const [error, setError] = useState('')
 
   /**
-   * Invokes onSuccess first (so brochure popups stay in the user gesture),
-   * then opens the user's mail client with the form contents.
+   * Posts the form to the contact API, then runs optional success side-effects.
    * @param event - Submit event from the contact form
    */
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
+    if (submitting) return
+
+    setSubmitting(true)
+    setError('')
+    setSent(false)
 
     // Keep brochure / download openers inside the same click gesture.
-    onSuccess?.(values)
+    onBeforeSend?.(values)
 
-    const mailto = new URL(`mailto:${contactEmail}`)
-    mailto.searchParams.set('subject', values.subject || 'Website inquiry')
-    mailto.searchParams.set(
-      'body',
-      [
-        values.body,
-        '',
-        'From:',
-        values.name,
-        values.companyName ? `Company: ${values.companyName}` : '',
-        values.email,
-      ]
-        .filter((line) => line !== '')
-        .join('\n'),
-    )
+    try {
+      const response = await fetch('/api/contact', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(values),
+      })
 
-    const mailLink = document.createElement('a')
-    mailLink.href = mailto.toString()
-    mailLink.rel = 'noopener noreferrer'
-    document.body.appendChild(mailLink)
-    mailLink.click()
-    mailLink.remove()
-    setSent(true)
+      const payload = (await response.json().catch(() => null)) as {
+        error?: string
+      } | null
+
+      if (!response.ok) {
+        setError(payload?.error || 'Failed to send your message. Please try again.')
+        return
+      }
+
+      onSuccess?.(values)
+      setSent(true)
+      setValues(initialValues)
+    } catch {
+      setError('Network error while sending. Please try again.')
+    } finally {
+      setSubmitting(false)
+    }
   }
 
   return (
     <form className={className ?? 'flex flex-col gap-4'} onSubmit={handleSubmit}>
+      <p className="sr-only">Messages are delivered to {contactEmail}</p>
+
       <label className="flex flex-col gap-1.5 text-sm font-light text-[#1a1a1a]">
         Name:
         <input
@@ -140,11 +157,18 @@ export const ContactForm = ({
         />
       </label>
 
+      {error ? (
+        <p className="rounded-xl bg-[#ef2f15]/10 px-3 py-2 text-sm text-[#ef2f15]">
+          {error}
+        </p>
+      ) : null}
+
       <button
         type="submit"
-        className="mt-2 inline-flex min-h-11 w-full items-center justify-center rounded-[20px] bg-[#0c29ab] px-8 text-base font-medium text-white transition-opacity hover:opacity-90 sm:w-auto sm:self-start"
+        disabled={submitting}
+        className="mt-2 inline-flex min-h-11 w-full items-center justify-center rounded-[20px] bg-[#0c29ab] px-8 text-base font-medium text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-70 sm:w-auto sm:self-start"
       >
-        {sent ? 'Mail Sent!' : submitLabel}
+        {submitting ? 'Sending…' : sent ? 'Mail Sent!' : submitLabel}
       </button>
     </form>
   )
