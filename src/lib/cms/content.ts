@@ -25,7 +25,7 @@ const normalizeLandingMapEmbed = (content: LandingContent): LandingContent => {
  */
 const applyLandingOverrides = (content: LandingContent): LandingContent => ({
   ...normalizeLandingMapEmbed(content),
-  // TEMP: force testing inbox until user asks to restore productionContactEmail.
+  // Force public contact inbox from landing.ts (overrides CMS-stored value).
   contactEmail,
 })
 
