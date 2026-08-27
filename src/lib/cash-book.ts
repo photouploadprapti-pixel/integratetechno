@@ -45,6 +45,33 @@ const todayInputValue = () => {
 export const currentYearMonth = () => todayInputValue().slice(0, 7)
 
 /**
+ * Returns the previous calendar month as YYYY-MM.
+ * @param yearMonth - Month input value
+ */
+export const previousYearMonth = (yearMonth: string) => {
+  if (!/^\d{4}-\d{2}$/.test(yearMonth)) return null
+  const date = new Date(`${yearMonth}-01T00:00:00`)
+  if (Number.isNaN(date.getTime())) return null
+  date.setMonth(date.getMonth() - 1)
+  const year = date.getFullYear()
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  return `${year}-${month}`
+}
+
+/**
+ * Whether a record date falls inside a YYYY-MM month.
+ * @param value - Record date
+ * @param yearMonth - Target month
+ */
+export const isRecordInYearMonth = (
+  value: string | null | undefined,
+  yearMonth: string,
+) => {
+  if (!yearMonth || !value) return false
+  return value.slice(0, 7) === yearMonth
+}
+
+/**
  * Converts YYYY-MM to the first-of-month date string used in DB.
  * @param yearMonth - Month input value
  */

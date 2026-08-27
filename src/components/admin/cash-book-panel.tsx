@@ -14,11 +14,13 @@ import {
   formatAmount,
   formatPaymentType,
   formatYearMonthLabel,
+  isRecordInYearMonth,
   parseAmount,
+  previousYearMonth,
   sumCashBookAmounts,
   yearMonthToDbDate,
 } from '@/lib/cash-book'
-import { emptyDateFilter, matchesDateFilter } from '@/lib/date-filter'
+import { matchesDateFilter, type DateFilterValue } from '@/lib/date-filter'
 import { formatDisplayDate } from '@/lib/mom'
 import { createClient } from '@/lib/supabase/client'
 import { cn } from '@/lib/utils'
@@ -32,15 +34,22 @@ import type {
  * Live Cash Book list with categories, multi-filters, marking, budgets, and totals.
  */
 export const CashBookPanel = () => {
+  const initialMonth = currentYearMonth()
   const [records, setRecords] = useState<CashBookRecord[]>([])
   const [query, setQuery] = useState('')
-  const [dateFilter, setDateFilter] = useState(emptyDateFilter)
+  const [dateFilter, setDateFilter] = useState<DateFilterValue>({
+    mode: 'month',
+    month: initialMonth,
+    from: '',
+    to: '',
+  })
   const [selectedCategories, setSelectedCategories] = useState<CashBookExpenseCategory[]>(
     [],
   )
   const [markedIds, setMarkedIds] = useState<Set<string>>(new Set())
-  const [budgetMonth, setBudgetMonth] = useState(currentYearMonth())
+  const [budgetMonth, setBudgetMonth] = useState(initialMonth)
   const [budgetAmount, setBudgetAmount] = useState<number | null>(null)
+  const [previousBudgetAmount, setPreviousBudgetAmount] = useState<number | null>(null)
   const [isSuperAdmin, setIsSuperAdmin] = useState(false)
   const [loading, setLoading] = useState(true)
   const [modalOpen, setModalOpen] = useState(false)
@@ -79,35 +88,60 @@ export const CashBookPanel = () => {
   }, [])
 
   /**
-   * Loads monthly cash allowance for the selected budget month.
+   * Loads monthly cash allowance for the selected month and the previous month.
    */
   const loadBudget = useCallback(async () => {
     const dbDate = yearMonthToDbDate(budgetMonth)
+    const prevMonth = previousYearMonth(budgetMonth)
+    const prevDbDate = prevMonth ? yearMonthToDbDate(prevMonth) : null
+
     if (!dbDate) {
       setBudgetAmount(null)
+      setPreviousBudgetAmount(null)
       return
     }
 
     const supabase = createClient()
-    const { data, error: fetchError } = await supabase
+    const currentQuery = supabase
       .from('monthly_cash_allowance')
       .select('amount')
       .eq('year_month', dbDate)
       .maybeSingle()
 
-    if (fetchError) {
-      setListError(fetchError.message)
+    const previousQuery = prevDbDate
+      ? supabase
+          .from('monthly_cash_allowance')
+          .select('amount')
+          .eq('year_month', prevDbDate)
+          .maybeSingle()
+      : Promise.resolve({ data: null, error: null })
+
+    const [currentResult, previousResult] = await Promise.all([currentQuery, previousQuery])
+
+    if (currentResult.error) {
+      setListError(currentResult.error.message)
       setBudgetAmount(null)
-      return
+    } else if (!currentResult.data) {
+      setBudgetAmount(null)
+    } else {
+      const amount =
+        typeof currentResult.data.amount === 'number'
+          ? currentResult.data.amount
+          : Number(currentResult.data.amount)
+      setBudgetAmount(Number.isFinite(amount) ? amount : null)
     }
 
-    if (!data) {
-      setBudgetAmount(null)
-      return
+    if (previousResult.error) {
+      setPreviousBudgetAmount(null)
+    } else if (!previousResult.data) {
+      setPreviousBudgetAmount(null)
+    } else {
+      const amount =
+        typeof previousResult.data.amount === 'number'
+          ? previousResult.data.amount
+          : Number(previousResult.data.amount)
+      setPreviousBudgetAmount(Number.isFinite(amount) ? amount : null)
     }
-
-    const amount = typeof data.amount === 'number' ? data.amount : Number(data.amount)
-    setBudgetAmount(Number.isFinite(amount) ? amount : null)
   }, [budgetMonth])
 
   useEffect(() => {
@@ -117,6 +151,32 @@ export const CashBookPanel = () => {
   useEffect(() => {
     void loadBudget()
   }, [loadBudget])
+
+  /**
+   * Keeps the table month filter aligned with the budget month when either changes.
+   * @param nextMonth - YYYY-MM value
+   */
+  const syncMonth = (nextMonth: string) => {
+    if (!/^\d{4}-\d{2}$/.test(nextMonth)) return
+    setBudgetMonth(nextMonth)
+    setDateFilter({
+      mode: 'month',
+      month: nextMonth,
+      from: '',
+      to: '',
+    })
+  }
+
+  /**
+   * Handles date-filter changes and syncs budget month when filtering by month.
+   * @param next - Next date filter value
+   */
+  const handleDateFilterChange = (next: DateFilterValue) => {
+    setDateFilter(next)
+    if (next.mode === 'month' && next.month && next.month !== budgetMonth) {
+      setBudgetMonth(next.month)
+    }
+  }
 
   const filteredRecords = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -141,18 +201,53 @@ export const CashBookPanel = () => {
     })
   }, [dateFilter, query, records, selectedCategories])
 
-  const markedVisibleRecords = useMemo(
-    () => filteredRecords.filter((record) => markedIds.has(record.id)),
-    [filteredRecords, markedIds],
+  /**
+   * Records belonging to the active budget month (category filter applied).
+   * Footer totals always close/open per month using this set.
+   */
+  const monthCategoryRecords = useMemo(() => {
+    return records.filter((record) => {
+      if (!isRecordInYearMonth(record.date, budgetMonth)) return false
+      if (
+        selectedCategories.length > 0 &&
+        (!record.expense_category || !selectedCategories.includes(record.expense_category))
+      ) {
+        return false
+      }
+      return true
+    })
+  }, [budgetMonth, records, selectedCategories])
+
+  const markedMonthRecords = useMemo(
+    () => monthCategoryRecords.filter((record) => markedIds.has(record.id)),
+    [markedIds, monthCategoryRecords],
   )
 
-  const hasMarks = markedVisibleRecords.length > 0
-  const totalExpense = hasMarks
-    ? sumCashBookAmounts(markedVisibleRecords)
-    : sumCashBookAmounts(filteredRecords)
-  const remaining =
-    budgetAmount === null ? null : budgetAmount - totalExpense
+  const hasMonthMarks = markedMonthRecords.length > 0
+  const monthlyExpense = hasMonthMarks
+    ? sumCashBookAmounts(markedMonthRecords)
+    : sumCashBookAmounts(monthCategoryRecords)
 
+  /** Previous month full expense (no category filter) for month-end carry. */
+  const previousMonthExpense = useMemo(() => {
+    const prevMonth = previousYearMonth(budgetMonth)
+    if (!prevMonth) return 0
+    return sumCashBookAmounts(
+      records.filter((record) => isRecordInYearMonth(record.date, prevMonth)),
+    )
+  }, [budgetMonth, records])
+
+  /**
+   * Leftover (or overspend) rolled from the previous month:
+   * previous budget − previous month expenses.
+   */
+  const carriedAmount =
+    previousBudgetAmount === null ? 0 : previousBudgetAmount - previousMonthExpense
+
+  const availableBudget =
+    budgetAmount === null ? carriedAmount : budgetAmount + carriedAmount
+  const remaining = availableBudget - monthlyExpense
+  const hasBudgetContext = budgetAmount !== null || previousBudgetAmount !== null
   /**
    * Toggles a category filter chip.
    * @param category - Expense category to toggle
@@ -346,7 +441,7 @@ export const CashBookPanel = () => {
             Cash Book:
           </h1>
           <div className="flex flex-col items-stretch gap-3 sm:items-end">
-            <DateRangeFilter value={dateFilter} onChange={setDateFilter} />
+            <DateRangeFilter value={dateFilter} onChange={handleDateFilterChange} />
             <div className="flex flex-col gap-2 sm:flex-row">
               {isSuperAdmin ? (
                 <button
@@ -484,16 +579,16 @@ export const CashBookPanel = () => {
               <input
                 type="month"
                 value={budgetMonth}
-                onChange={(event) => setBudgetMonth(event.target.value)}
+                onChange={(event) => syncMonth(event.target.value)}
                 className="min-h-10 rounded-xl border border-[#dbe2f0] bg-white px-3 text-sm font-normal text-[#1a1a1a] outline-none focus:border-[#0c29ab]"
               />
             </label>
             <p className="text-sm text-[#4a5568]">
-              {formatYearMonthLabel(budgetMonth)}
+              Monthly close for {formatYearMonthLabel(budgetMonth)}
             </p>
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-3">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <div className="rounded-xl bg-white px-3 py-3 ring-1 ring-[#e6ebf5]">
               <p className="text-xs font-semibold uppercase tracking-wide text-[#7a8699]">
                 Budget Amount
@@ -504,10 +599,30 @@ export const CashBookPanel = () => {
             </div>
             <div className="rounded-xl bg-white px-3 py-3 ring-1 ring-[#e6ebf5]">
               <p className="text-xs font-semibold uppercase tracking-wide text-[#7a8699]">
-                {hasMarks ? 'Marked Expense Total' : 'Filtered Expense Total'}
+                Carried Amount
+              </p>
+              <p
+                className={cn(
+                  'mt-1 font-[family-name:var(--font-righteous)] text-lg',
+                  previousBudgetAmount === null
+                    ? 'text-[#7a8699]'
+                    : carriedAmount < 0
+                      ? 'text-[#ef2f15]'
+                      : 'text-[#1f9d55]',
+                )}
+              >
+                {previousBudgetAmount === null ? '—' : formatAmount(carriedAmount)}
+              </p>
+              <p className="mt-1 text-[11px] text-[#7a8699]">
+                From {formatYearMonthLabel(previousYearMonth(budgetMonth) || '')}
+              </p>
+            </div>
+            <div className="rounded-xl bg-white px-3 py-3 ring-1 ring-[#e6ebf5]">
+              <p className="text-xs font-semibold uppercase tracking-wide text-[#7a8699]">
+                {hasMonthMarks ? 'Marked Monthly Expense' : 'Monthly Expense'}
               </p>
               <p className="mt-1 font-[family-name:var(--font-righteous)] text-lg text-[#1a1a1a]">
-                {formatAmount(totalExpense)}
+                {formatAmount(monthlyExpense)}
               </p>
             </div>
             <div className="rounded-xl bg-white px-3 py-3 ring-1 ring-[#e6ebf5]">
@@ -517,14 +632,14 @@ export const CashBookPanel = () => {
               <p
                 className={cn(
                   'mt-1 font-[family-name:var(--font-righteous)] text-lg',
-                  remaining === null
+                  !hasBudgetContext
                     ? 'text-[#7a8699]'
                     : remaining < 0
                       ? 'text-[#ef2f15]'
                       : 'text-[#1f9d55]',
                 )}
               >
-                {remaining === null ? '—' : formatAmount(remaining)}
+                {!hasBudgetContext ? '—' : formatAmount(remaining)}
               </p>
             </div>
           </div>
@@ -546,8 +661,9 @@ export const CashBookPanel = () => {
         initialMonth={budgetMonth}
         onClose={() => setAllowanceOpen(false)}
         onSaved={(yearMonth, amount) => {
-          setBudgetMonth(yearMonth)
+          syncMonth(yearMonth)
           setBudgetAmount(amount)
+          void loadBudget()
         }}
       />
     </>

@@ -104,7 +104,11 @@ export const brochureUrl =
   'https://drive.google.com/drive/folders/1zu18cRtL0psiKPSvxMYjjQQojKl443wC?usp=sharing'
 
 /** Contact email used by the Bubble contact workflow. */
-export const contactEmail = 'bijoy@integratebd.com'
+/** TEMP testing inbox — restore to bijoy@integratebd.com when the user asks. */
+export const contactEmail = 'prottayroy001@gmail.com'
+
+/** Production contact email to restore after testing. */
+export const productionContactEmail = 'bijoy@integratebd.com'
 
 /** Phone number for the footer Call Us link. */
 export const phoneNumber = '+8801755615339'

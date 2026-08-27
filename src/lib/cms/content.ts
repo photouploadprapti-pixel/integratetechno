@@ -1,4 +1,4 @@
-import { officeMapEmbedUrl } from '@/data/landing'
+import { contactEmail, officeMapEmbedUrl } from '@/data/landing'
 import {
   defaultChemicalContent,
   defaultLandingContent,
@@ -18,6 +18,16 @@ const normalizeLandingMapEmbed = (content: LandingContent): LandingContent => {
   }
   return content
 }
+
+/**
+ * Applies temporary public-site overrides (e.g. testing contact inbox).
+ * @param content - Merged landing CMS content
+ */
+const applyLandingOverrides = (content: LandingContent): LandingContent => ({
+  ...normalizeLandingMapEmbed(content),
+  // TEMP: force testing inbox until user asks to restore productionContactEmail.
+  contactEmail,
+})
 
 /**
  * Loads a CMS document by key, falling back to built-in defaults.
@@ -40,16 +50,20 @@ export const getSiteContent = async <T extends LandingContent | ChemicalContent>
       .maybeSingle()
 
     if (error || !data?.data) {
-      return defaults
+      return key === 'landing'
+        ? (applyLandingOverrides(defaults as LandingContent) as T)
+        : defaults
     }
 
     const merged = mergeWithDefaults(defaults as Record<string, unknown>, data.data) as T
     if (key === 'landing') {
-      return normalizeLandingMapEmbed(merged as LandingContent) as T
+      return applyLandingOverrides(merged as LandingContent) as T
     }
     return merged
   } catch {
-    return defaults
+    return key === 'landing'
+      ? (applyLandingOverrides(defaults as LandingContent) as T)
+      : defaults
   }
 }
 
