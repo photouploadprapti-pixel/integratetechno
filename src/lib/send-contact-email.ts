@@ -1,9 +1,14 @@
 import { contactEmail } from '@/data/landing'
+import { createServiceClient } from '@/lib/supabase/admin'
 import type { ContactFormValues } from '@/types/landing'
 
-type SendContactResult = {
+export type SendContactResult = {
   ok: boolean
   error?: string
+  /** When set, the browser must finish delivery (FormSubmit blocks Vercel IPs). */
+  deliverViaBrowser?: boolean
+  /** Inbox for browser FormSubmit delivery. */
+  to?: string
 }
 
 /**
@@ -45,6 +50,28 @@ const buildBodies = (values: ContactFormValues) => {
   `
 
   return { text, html }
+}
+
+/**
+ * Persists the inquiry in Supabase (best-effort; missing table must not block send).
+ * @param values - Contact form payload
+ */
+const storeInquiry = async (values: ContactFormValues) => {
+  try {
+    const supabase = createServiceClient()
+    const { error } = await supabase.from('contact_inquiries').insert({
+      name: values.name.trim(),
+      company_name: values.companyName.trim(),
+      email: values.email.trim(),
+      subject: values.subject.trim(),
+      body: values.body.trim(),
+    })
+    if (error) {
+      console.error('contact_inquiries insert failed:', error.message)
+    }
+  } catch (error) {
+    console.error('contact_inquiries store failed:', error)
+  }
 }
 
 /**
@@ -140,86 +167,20 @@ const sendWithResend = async (
 }
 
 /**
- * Sends via FormSubmit (no API key). First delivery may require inbox activation.
- * @param values - Contact form payload
- * @param to - Destination inbox
- */
-const sendWithFormSubmit = async (
-  values: ContactFormValues,
-  to: string,
-): Promise<SendContactResult> => {
-  const subject = values.subject.trim() || 'Website inquiry'
-  const siteUrl =
-    process.env.NEXT_PUBLIC_SITE_URL?.trim() ||
-    'https://integratetechnotrade.vercel.app'
-
-  const response = await fetch(
-    `https://formsubmit.co/ajax/${encodeURIComponent(to)}`,
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-        Origin: siteUrl,
-        Referer: `${siteUrl}/`,
-      },
-      body: JSON.stringify({
-        name: values.name.trim(),
-        company: values.companyName.trim(),
-        email: values.email.trim(),
-        subject,
-        message: values.body.trim(),
-        _subject: `[Contact] ${subject}`,
-        _template: 'table',
-        _captcha: 'false',
-        _replyto: values.email.trim(),
-      }),
-    },
-  )
-
-  const payload = (await response.json().catch(() => null)) as {
-    success?: string | boolean
-    message?: string
-  } | null
-
-  const message = payload?.message || ''
-  if (message.toLowerCase().includes('activation')) {
-    return {
-      ok: false,
-      error:
-        `Activate the inbox once: open the FormSubmit email sent to ${to}, ` +
-        'click “Activate Form”, then submit again.',
-    }
-  }
-
-  const success =
-    payload?.success === true ||
-    payload?.success === 'true'
-
-  if (!response.ok || !success) {
-    return {
-      ok: false,
-      error: message || `Email provider error (${response.status})`,
-    }
-  }
-
-  return { ok: true }
-}
-
-/**
- * Delivers a contact-form inquiry to the configured inbox (server-side only).
- * Prefers Brevo, then Resend, then FormSubmit so mailto is never required.
+ * Stores the inquiry and delivers email via Brevo/Resend, or signals browser FormSubmit.
+ * FormSubmit must run in the browser — their CDN returns 403 from Vercel server IPs.
  * @param values - Validated contact form values
  */
 export const sendContactEmail = async (
   values: ContactFormValues,
 ): Promise<SendContactResult> => {
-  const to =
-    process.env.CONTACT_TO_EMAIL?.trim() || contactEmail.trim()
+  const to = process.env.CONTACT_TO_EMAIL?.trim() || contactEmail.trim()
 
   if (!to) {
     return { ok: false, error: 'Contact destination email is not configured' }
   }
+
+  await storeInquiry(values)
 
   if (process.env.BREVO_API_KEY?.trim()) {
     return sendWithBrevo(values, to)
@@ -229,5 +190,5 @@ export const sendContactEmail = async (
     return sendWithResend(values, to)
   }
 
-  return sendWithFormSubmit(values, to)
+  return { ok: true, deliverViaBrowser: true, to }
 }

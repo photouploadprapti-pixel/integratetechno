@@ -11,7 +11,7 @@ const asTrimmedString = (value: unknown) =>
   typeof value === 'string' ? value.trim() : ''
 
 /**
- * Public contact endpoint — sends the inquiry server-side (no mailto / mail app).
+ * Public contact endpoint — stores the inquiry and sends email (or signals browser delivery).
  */
 export const POST = async (request: Request) => {
   try {
@@ -52,7 +52,11 @@ export const POST = async (request: Request) => {
       )
     }
 
-    return NextResponse.json({ ok: true })
+    return NextResponse.json({
+      ok: true,
+      deliverViaBrowser: Boolean(result.deliverViaBrowser),
+      to: result.to || null,
+    })
   } catch {
     return NextResponse.json(
       { error: 'Unexpected error while sending your message.' },

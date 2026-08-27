@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
 
+import { sendContactViaFormSubmitBrowser } from '@/lib/formsubmit-browser'
 import type { ContactFormValues } from '@/types/landing'
 
 const initialValues: ContactFormValues = {
@@ -14,14 +15,14 @@ const initialValues: ContactFormValues = {
 }
 
 type ContactFormProps = {
-  /** Destination email shown for context (actual send uses server config). */
+  /** Destination email used for browser FormSubmit delivery. */
   contactEmail: string
   /**
    * Called synchronously at submit start (same click gesture).
    * Use for brochure / download openers that would otherwise be popup-blocked.
    */
   onBeforeSend?: (values: ContactFormValues) => void
-  /** Called after a successful server send. */
+  /** Called after a successful send. */
   onSuccess?: (values: ContactFormValues) => void
   /** Optional className for the outer form wrapper. */
   className?: string
@@ -31,8 +32,8 @@ type ContactFormProps = {
 
 /**
  * Shared Contact Us form (Name, Company Name, Email, Subject, Body).
- * Submits to `/api/contact` so email is delivered server-side (no mail app).
- * @param contactEmail - Configured inbox (informational; server chooses recipient)
+ * Uses `/api/contact` first, then browser FormSubmit when no server mail API is configured.
+ * @param contactEmail - Destination inbox for browser delivery
  * @param onBeforeSend - Optional sync callback at submit start (user gesture)
  * @param onSuccess - Optional callback after a successful send
  * @param className - Optional wrapper class
@@ -51,7 +52,7 @@ export const ContactForm = ({
   const [error, setError] = useState('')
 
   /**
-   * Posts the form to the contact API, then runs optional success side-effects.
+   * Stores the inquiry via API, then delivers email (server provider or browser FormSubmit).
    * @param event - Submit event from the contact form
    */
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
@@ -74,11 +75,22 @@ export const ContactForm = ({
 
       const payload = (await response.json().catch(() => null)) as {
         error?: string
+        deliverViaBrowser?: boolean
+        to?: string | null
       } | null
 
       if (!response.ok) {
         setError(payload?.error || 'Failed to send your message. Please try again.')
         return
+      }
+
+      if (payload?.deliverViaBrowser) {
+        const to = (payload.to || contactEmail).trim()
+        const delivered = await sendContactViaFormSubmitBrowser(values, to)
+        if (!delivered.ok) {
+          setError(delivered.error || 'Failed to send your message. Please try again.')
+          return
+        }
       }
 
       onSuccess?.(values)
