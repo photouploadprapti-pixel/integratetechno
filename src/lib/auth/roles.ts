@@ -9,6 +9,16 @@ const VALID_ROLES: UserRole[] = ['super_admin', 'admin', 'employee', 'editor']
 export const CASH_BOOK_ALLOWED_EMAIL = 'service2@integratebd.com'
 
 /**
+ * Emails allowed to open Employee Leaves (Admin, CEO, Assistant Manager).
+ * Matching is case-insensitive.
+ */
+export const EMPLOYEE_LEAVES_ALLOWED_EMAILS = [
+  'admin@integrate.com',
+  'bijoy@integratebd.com',
+  'service2@integratebd.com',
+] as const
+
+/**
  * Reads the application role from a Supabase user object.
  * @param user - Authenticated Supabase user
  */
@@ -53,6 +63,16 @@ export const canAccessCashBook = (role: UserRole | null, email?: string | null) 
 }
 
 /**
+ * Whether Employee Leaves is visible/usable for this signed-in email.
+ * Restricted to Admin, CEO (Bijoy), and Assistant Manager (Tanvir).
+ * @param email - Signed-in user email
+ */
+export const canAccessEmployeeLeaves = (email?: string | null) => {
+  const normalized = (email || '').trim().toLowerCase()
+  return EMPLOYEE_LEAVES_ALLOWED_EMAILS.some((allowed) => allowed === normalized)
+}
+
+/**
  * Returns the home path for a given role after login.
  * @param role - Application role
  */
@@ -74,7 +94,7 @@ export const getAllowedAdminPaths = (
   email?: string | null,
 ): string[] => {
   if (role === 'super_admin') {
-    return [
+    const paths = [
       '/admin/mom',
       '/admin/sales-commission',
       '/admin/local-sales',
@@ -83,6 +103,10 @@ export const getAllowedAdminPaths = (
       '/admin/cash-book',
       '/admin/banking',
     ]
+    if (canAccessEmployeeLeaves(email)) {
+      paths.push('/admin/employee-leaves')
+    }
+    return paths
   }
   if (role === 'admin') {
     const paths = [
@@ -93,6 +117,9 @@ export const getAllowedAdminPaths = (
     ]
     if (canAccessCashBook(role, email)) {
       paths.push('/admin/cash-book')
+    }
+    if (canAccessEmployeeLeaves(email)) {
+      paths.push('/admin/employee-leaves')
     }
     return paths
   }

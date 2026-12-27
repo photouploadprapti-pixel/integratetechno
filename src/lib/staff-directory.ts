@@ -9,6 +9,10 @@ export interface StaffProfile {
  * Used for header display names and SIS PDF Name/Designation autofill.
  */
 export const STAFF_DIRECTORY: Record<string, StaffProfile> = {
+  'admin@integrate.com': {
+    name: 'Admin',
+    designation: 'Admin',
+  },
   'sales@integratebd.com': {
     name: 'Md. Mashiur Rahman Khan',
     designation: 'Senior Manager',

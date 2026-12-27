@@ -1,4 +1,4 @@
-import { canAccessCashBook } from '@/lib/auth/roles'
+import { canAccessCashBook, canAccessEmployeeLeaves } from '@/lib/auth/roles'
 import type { AdminNavItem, AdminTableColumn, AdminTableRow, UserRole } from '@/types/admin'
 
 /** Full module list; filtered per role at render time. */
@@ -38,10 +38,15 @@ export const adminNavItems: AdminNavItem[] = [
     href: '/admin/banking',
     description: 'Bank account standings',
   },
+  {
+    label: 'Employee Leaves',
+    href: '/admin/employee-leaves',
+    description: 'Employee leave records and totals',
+  },
 ]
 
 /**
- * Returns sidebar modules visible for a given role (and email for Cash Book).
+ * Returns sidebar modules visible for a given role (and email for restricted modules).
  * @param role - Signed-in user role
  * @param email - Signed-in user email
  */
@@ -49,19 +54,30 @@ export const getNavForRole = (
   role: UserRole | null,
   email?: string | null,
 ): AdminNavItem[] => {
-  if (role === 'super_admin') return adminNavItems
-  if (role === 'admin') {
-    return adminNavItems.filter((item) => {
-      if (item.href === '/admin/cash-book') {
-        return canAccessCashBook(role, email)
-      }
-      return (
-        item.href === '/admin/mom' ||
-        item.href === '/admin/sales-commission' ||
-        item.href === '/admin/local-sales' ||
-        item.href === '/admin/sis'
-      )
+  /**
+   * Applies email-gated modules (Cash Book, Employee Leaves).
+   * @param items - Candidate nav items
+   */
+  const applyEmailGates = (items: AdminNavItem[]) =>
+    items.filter((item) => {
+      if (item.href === '/admin/cash-book') return canAccessCashBook(role, email)
+      if (item.href === '/admin/employee-leaves') return canAccessEmployeeLeaves(email)
+      return true
     })
+
+  if (role === 'super_admin') return applyEmailGates(adminNavItems)
+  if (role === 'admin') {
+    return applyEmailGates(
+      adminNavItems.filter(
+        (item) =>
+          item.href === '/admin/mom' ||
+          item.href === '/admin/sales-commission' ||
+          item.href === '/admin/local-sales' ||
+          item.href === '/admin/sis' ||
+          item.href === '/admin/cash-book' ||
+          item.href === '/admin/employee-leaves',
+      ),
+    )
   }
   if (role === 'employee') {
     return adminNavItems.filter(
@@ -216,6 +232,14 @@ export const cashBookRows: AdminTableRow[] = [
     details: 'Test',
     remarks: 'Test',
   },
+]
+
+/** Employee Leaves summary table columns. */
+export const employeeLeavesColumns: AdminTableColumn[] = [
+  { key: 'employee', label: 'Employee' },
+  { key: 'monthly', label: 'Leaves (Month)' },
+  { key: 'yearly', label: 'Leaves (Year)' },
+  { key: 'details', label: 'Leave Details' },
 ]
 
 /** Banking table columns. */
