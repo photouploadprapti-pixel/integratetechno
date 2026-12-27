@@ -113,12 +113,14 @@ export const EmployeeLeavesPanel = () => {
   }, [employees, grouped, monthFilter, query, yearFilter])
 
   const yearOptions = useMemo(() => {
-    const years = new Set<string>([currentLeaveYear(), yearFilter])
-    for (const record of records) {
-      years.add(record.leave_date.slice(0, 4))
+    const startYear = 2020
+    const endYear = 2050
+    const years: string[] = []
+    for (let year = endYear; year >= startYear; year -= 1) {
+      years.push(String(year))
     }
-    return [...years].sort((a, b) => b.localeCompare(a))
-  }, [records, yearFilter])
+    return years
+  }, [])
 
   /**
    * Toggles the leave-details dropdown for one employee.
