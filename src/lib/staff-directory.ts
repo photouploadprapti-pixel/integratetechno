@@ -49,6 +49,14 @@ export const STAFF_DIRECTORY: Record<string, StaffProfile> = {
     name: 'Bijoy Prosad',
     designation: 'CEO',
   },
+  'rajib@integratebd.com': {
+    name: 'Rajib Vokto',
+    designation: 'Staff',
+  },
+  'swapon@integratebd.com': {
+    name: 'Swapon Kumar',
+    designation: 'Staff',
+  },
 }
 
 /**
